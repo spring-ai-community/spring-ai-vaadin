@@ -3,6 +3,7 @@ package org.spring.framework.ai.vaadin.ui.component;
 import com.vaadin.flow.component.ClickEvent;
 import com.vaadin.flow.component.ComponentEventListener;
 import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.html.H3;
 import com.vaadin.flow.component.html.H4;
@@ -15,10 +16,12 @@ import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.textfield.TextArea;
 import com.vaadin.flow.component.upload.Upload;
-import com.vaadin.flow.server.streams.UploadHandler;
+import com.vaadin.flow.dom.Style;
+import com.vaadin.flow.server.streams.UploadEvent;
 import com.vaadin.flow.shared.Registration;
+import java.io.IOException;
+import org.spring.framework.ai.vaadin.service.Assistant.ChatOptions;
 import org.spring.framework.ai.vaadin.service.RagContextService;
-import org.spring.framework.ai.vaadin.ui.util.CustomMultipartFile;
 
 public class SettingsPanel extends VerticalLayout {
 
@@ -27,24 +30,27 @@ public class SettingsPanel extends VerticalLayout {
   private final Checkbox useMcpField;
   private final UnorderedList filesList;
   private final Button closeButton;
-  private Upload upload;
+  private final Upload upload;
 
-  public SettingsPanel(RagContextService ragContextService) {
+  // Read by the chat client outside the UI thread
+  private volatile ChatOptions chatOptions = new ChatOptions("", false);
+
+  public SettingsPanel(RagContextService ragContextService, boolean mcpAvailable) {
     this.ragContextService = ragContextService;
 
-    addClassName("settings-panel");
     setPadding(true);
     setSpacing(true);
+    getStyle().setOverflow(Style.Overflow.AUTO);
 
     // Create header
     var header = new HorizontalLayout();
-    header.addClassName("settings-header");
     header.setWidthFull();
+    header.setAlignItems(Alignment.CENTER);
 
     var title = new H3("Settings");
 
     closeButton = new Button(new Icon(VaadinIcon.CLOSE));
-    closeButton.addThemeNames("icon", "small", "contrast", "tertiary");
+    closeButton.addThemeVariants(ButtonVariant.TERTIARY, ButtonVariant.SMALL);
     closeButton.setAriaLabel("Close settings");
     closeButton.setTooltipText("Close settings");
 
@@ -53,26 +59,27 @@ public class SettingsPanel extends VerticalLayout {
 
     // Create general settings section
     var generalSettingsHeading = new H4("General settings");
-    generalSettingsHeading.addClassName("settings-sub-heading");
 
     systemMessageField = new TextArea("System Message");
     systemMessageField.setWidthFull();
     systemMessageField.setMinHeight("100px");
+    systemMessageField.addValueChangeListener(e -> updateChatOptions());
 
     useMcpField = new Checkbox("Use MCP");
+    useMcpField.setVisible(mcpAvailable);
+    useMcpField.addValueChangeListener(e -> updateChatOptions());
 
     // Create RAG data sources section
     var ragHeading = new H4("RAG data sources");
-    ragHeading.addClassName("settings-sub-heading");
 
     // Files list
     filesList = new UnorderedList();
 
     // File upload
-    upload = new Upload(createUploadHandler());
+    upload = new Upload(this::uploadFile);
     upload.setMaxFiles(10);
     upload.setMaxFileSize(10 * 1024 * 1024);
-    upload.setAcceptedFileTypes(".txt", ".pdf", ".md", ".doc", ".docx");
+    upload.setAcceptedFileExtensions(".txt", ".pdf", ".md", ".doc", ".docx");
 
     // Add everything to the layout
     add(
@@ -87,56 +94,36 @@ public class SettingsPanel extends VerticalLayout {
     updateFilesList();
   }
 
-  private UploadHandler createUploadHandler() {
-    return UploadHandler.inMemory(
-        (meta, data) -> {
-          try {
-            // Upload file to RAG context
-            ragContextService.addFileToContext(
-                new CustomMultipartFile(meta.fileName(), meta.contentType(), data));
-
-            // Update the files list
-            getUI().get().access(() -> updateFilesList());
-
-          } catch (Exception e) {
-            e.printStackTrace();
-          }
-        });
+  private void uploadFile(UploadEvent event) throws IOException {
+    try (var input = event.getInputStream()) {
+      ragContextService.addFileToContext(event.getFileName(), input);
+    }
+    event.getUI().access(this::updateFilesList);
   }
 
   public Registration addCloseListener(ComponentEventListener<ClickEvent<Button>> listener) {
     return closeButton.addClickListener(listener);
   }
 
-  public void updateFilesList() {
-    var files = ragContextService.getFilesInContext();
-
+  private void updateFilesList() {
     filesList.removeAll();
     upload.clearFileList();
 
-    if (files == null || files.isEmpty()) {
-      return;
-    }
-
-    for (var file : files) {
-      var item = new ListItem(new Span(file));
-      filesList.add(item);
+    for (var file : ragContextService.getFilesInContext()) {
+      filesList.add(new ListItem(new Span(file)));
     }
   }
 
-  public String getSystemMessage() {
-    return systemMessageField.getValue();
+  private void updateChatOptions() {
+    chatOptions = new ChatOptions(systemMessageField.getValue(), useMcpField.getValue());
   }
 
-  public void setSystemMessage(String message) {
-    systemMessageField.setValue(message != null ? message : "");
-  }
-
-  public boolean isUseMcp() {
-    return useMcpField.getValue();
-  }
-
-  public void setUseMcp(boolean useMcp) {
-    useMcpField.setValue(useMcp);
+  /**
+   * Gets the chat options selected in the panel.
+   *
+   * @return The current chat options, safe to read from any thread
+   */
+  public ChatOptions getChatOptions() {
+    return chatOptions;
   }
 }

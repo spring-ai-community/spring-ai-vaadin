@@ -1,150 +1,82 @@
 package org.spring.framework.ai.vaadin.ui.component;
 
+import com.vaadin.flow.component.ai.orchestrator.AiOrchestrator;
+import com.vaadin.flow.component.ai.provider.LlmProvider;
+import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.messages.MessageInput;
 import com.vaadin.flow.component.messages.MessageList;
-import com.vaadin.flow.component.orderedlayout.Scroller;
+import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
-import com.vaadin.flow.component.upload.Upload;
-import com.vaadin.flow.server.streams.UploadHandler;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.List;
-import org.spring.framework.ai.vaadin.ui.component.ChatMessage.ChatAttachment;
-import org.spring.framework.ai.vaadin.ui.util.ImageUtils;
+import com.vaadin.flow.component.upload.UploadButton;
+import com.vaadin.flow.component.upload.UploadDropZone;
+import com.vaadin.flow.component.upload.UploadFileList;
+import com.vaadin.flow.component.upload.UploadFileListVariant;
+import com.vaadin.flow.component.upload.UploadManager;
 
 /**
  * A chat component that provides message list, input field, and file upload functionality. This
  * component is used for interactions between user and AI assistant. Supports text messaging in
- * Markdown and file attachments.
+ * Markdown and file attachments, which can also be dropped anywhere on the chat.
  */
-public class Chat extends VerticalLayout {
+public class Chat extends UploadDropZone {
   private static final int MAX_FILE_COUNT = 10;
   private static final int MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-  private static final String[] ACCEPTED_FILE_TYPES = {"image/*", "text/*", "application/pdf"};
+  private static final String[] ACCEPTED_MIME_TYPES = {"image/*", "text/*", "application/pdf"};
+  private static final String UPLOAD_LABEL = "Upload files";
 
-  private final Upload upload;
-  private final MessageInput messageInput;
-  private final MessageList messageList;
-
-  private final List<ChatAttachment> pendingAttachments = new ArrayList<>();
-  private ChatSubmitListener chatSubmitListener;
-
-  public Chat() {
-    addClassName("chat");
+  /**
+   * Creates a chat for one conversation with the given LLM provider.
+   *
+   * @param provider The LLM provider that answers the messages
+   * @param systemPrompt The system prompt of the conversation
+   */
+  public Chat(LlmProvider provider, String systemPrompt) {
+    // Lets the chat shrink to the available height, so the message list scrolls instead
+    setMinHeight("0");
 
     // Message list
-    messageList = new MessageList();
+    var messageList = new MessageList();
     messageList.setMarkdown(true);
-    messageList.addClassName("message-list");
+    messageList.setWidthFull();
 
-    // Create upload component
-    upload = new Upload(createUploadHandler());
-    upload.addFileRemovedListener(
-        event -> {
-          var fileName = event.getFileName();
-          pendingAttachments.removeIf(attachment -> attachment.fileName().equals(fileName));
-        });
+    // File uploads
+    var uploadManager = new UploadManager(this);
+    uploadManager.setMaxFiles(MAX_FILE_COUNT);
+    uploadManager.setMaxFileSize(MAX_FILE_SIZE);
+    uploadManager.setAcceptedMimeTypes(ACCEPTED_MIME_TYPES);
+    setUploadManager(uploadManager);
 
-    upload.addClassName("chat-upload");
-    upload.setWidthFull();
-    upload.setMaxFiles(MAX_FILE_COUNT);
-    upload.setMaxFileSize(MAX_FILE_SIZE);
-    upload.setAcceptedFileTypes(ACCEPTED_FILE_TYPES);
+    var uploadButton = new UploadButton(uploadManager);
+    uploadButton.setIcon(VaadinIcon.UPLOAD.create());
+    uploadButton.setAriaLabel(UPLOAD_LABEL);
+    uploadButton.setTooltipText(UPLOAD_LABEL);
 
-    // Create message input
-    messageInput = new MessageInput();
-    messageInput.addClassName("chat-input");
-    messageInput.setWidthFull();
+    var uploadFileList = new UploadFileList(uploadManager);
+    uploadFileList.addThemeVariants(UploadFileListVariant.THUMBNAILS);
+    uploadFileList.setWidthFull();
+    // Keep the input visible when attachments wrap onto several rows.
+    uploadFileList.setMaxHeight("40%");
 
-    // Set up message sending
-    messageInput.addSubmitListener(event -> sendMessage(event.getValue()));
+    // Message input
+    var messageInput = new MessageInput();
+
+    // Connect the components to the LLM
+    AiOrchestrator.builder(provider, systemPrompt)
+        .withMessageList(messageList)
+        .withInput(messageInput)
+        .withFileReceiver(uploadManager)
+        .withUserName("User")
+        .build();
 
     // Layout components
-    var scroller = new Scroller(messageList);
-    scroller.addClassName("chat-scroller");
-    scroller.setWidthFull();
-    setFlexGrow(1, scroller);
-    add(scroller);
+    var inputLayout = new HorizontalLayout(uploadButton, messageInput);
+    inputLayout.setWidthFull();
+    inputLayout.expand(messageInput);
 
-    upload.getElement().appendChild(messageInput.getElement());
-    setFlexShrink(0, upload);
-    add(upload);
-  }
-
-  private UploadHandler createUploadHandler() {
-    return UploadHandler.inMemory(
-        (meta, data) -> {
-          var url = "";
-          if (meta.contentType().startsWith("image/")) {
-            // Create thumbnail before encoding to Base64 data URL
-            var thumbnailData = ImageUtils.createThumbnail(data, meta.contentType(), 160, 140);
-            var base64 = Base64.getEncoder().encodeToString(thumbnailData);
-            url = "data:" + meta.contentType() + ";base64," + base64;
-          }
-          pendingAttachments.add(
-              new ChatAttachment(meta.contentType(), meta.fileName(), data, url));
-        });
-  }
-
-  /** Clears all messages from the chat. */
-  public void clearMessages() {
-    messageList.setItems(new ArrayList<>());
-  }
-
-  /**
-   * Sets the messages to display in the chat.
-   *
-   * @param messages List of chat messages to display
-   */
-  public void setMessages(List<ChatMessage> messages) {
-    messageList.setItems(messages.stream().map(message -> message.messageListItem).toList());
-  }
-
-  /** Sets focus to the message input field. */
-  public void focusInput() {
-    messageInput.focus();
-  }
-
-  /**
-   * Sends a new message in the chat. Creates both a user message and an assistant message
-   * placeholder.
-   *
-   * @param message The message content to send
-   */
-  private void sendMessage(String message) {
-    if (!isEnabled() || message.isEmpty()) {
-      return;
-    }
-
-    var userMessage = new ChatMessage("User", message, pendingAttachments);
-    messageList.addItem(userMessage.messageListItem);
-
-    var assistantMessage = new ChatMessage("Assistant", null, null);
-    messageList.addItem(assistantMessage.messageListItem);
-
-    chatSubmitListener.onSubmit(userMessage, assistantMessage);
-
-    pendingAttachments.clear();
-    upload.clearFileList();
-  }
-
-  /**
-   * Sets the listener for chat message submissions.
-   *
-   * @param listener The listener to be notified when a message is submitted
-   */
-  public void setSubmitListener(ChatSubmitListener listener) {
-    this.chatSubmitListener = listener;
-  }
-
-  /** Listener interface for chat message submissions. */
-  public interface ChatSubmitListener {
-    /**
-     * Called when a user submits a message.
-     *
-     * @param userMessage The message sent by the user
-     * @param assistantMessage The message placeholder for the assistant's response
-     */
-    void onSubmit(ChatMessage userMessage, ChatMessage assistantMessage);
+    var layout = new VerticalLayout(messageList, uploadFileList, inputLayout);
+    layout.setSizeFull();
+    layout.expand(messageList);
+    layout.setFlexShrink(0, uploadFileList, inputLayout);
+    setContent(layout);
   }
 }

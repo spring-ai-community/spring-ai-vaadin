@@ -1,4 +1,4 @@
-@NonNullApi
+@NullMarked
 package org.spring.framework.ai.vaadin.service;
 
-import org.springframework.lang.NonNullApi;
+import org.jspecify.annotations.NullMarked;
