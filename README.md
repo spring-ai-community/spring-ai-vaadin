@@ -39,6 +39,10 @@ export OPENAI_API_KEY=your-api-key
 
 The application will be available at http://localhost:8080.
 
+## Using MCP
+
+Select **Use MCP** in settings to give the assistant access to [Vaadin's hosted documentation tools](https://mcp.vaadin.com/). Spring AI connects to `https://mcp.vaadin.com/docs` over Streamable HTTP on the first message with MCP enabled. This requires no local MCP server or `npx`.
+
 ## Using RAG (Retrieval Augmented Generation)
 
 1. Open the settings panel by clicking the gear icon
